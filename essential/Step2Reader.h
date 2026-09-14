@@ -117,7 +117,15 @@ inline std::vector<S1S2_Candidate> LoadCleanSingles(TTree* t, double thr,
             t->GetEntry(i);
             if (hasMu && veto_cut_us >= 0 && dt_mu >= 0 && dt_mu < veto_cut_us) continue;
             if (q0 < 5.0 && q1 < 5.0) continue;
-            double pe = (double)q0 + (double)q1;
+            // Step1 output produced before the pulse-search fix can carry a
+            // small NEGATIVE charge on one channel (its search locked on early
+            // noise and integrated past the real pulse; ch1, ~0.6% of singles).
+            // A negative charge is unphysical and was being added into the sum.
+            // Clamp it to zero: the true charge of that channel is small
+            // (~150 NPE), so zero is far closer than the stored value, and the
+            // event stays in the sample instead of biasing the 6-10 MeV band
+            // by the ~5% it holds there. Reprocessing Step1 removes the need.
+            double pe = (double)std::max(0.0f, q0) + (double)std::max(0.0f, q1);
             if (pe > thr) out.push_back({evt_id, sub_id, t_us, pe});
             printProgress(label, i, n);
         }
