@@ -263,7 +263,18 @@ static void processOneSubrun(const TString& prdPath, int subrunID,
         nEvt++;
 
         // -- muon veto --
-        bool isVeto = isMuonVeto(Sbit);
+        // isMuonVeto(Sbit) requires both PMTs of one SADC panel to fire; the
+        // TCB firmware's own veto decision (EventType 2=SADC, 3=FADC+SADC) is
+        // looser and is a strict superset of it (measured on 4237-4240:
+        // EventType-only veto == EventType-union-analysis veto exactly, i.e.
+        // analysis-only ever adds nothing HW didn't already catch). Using
+        // EventType directly picks up the ~30 Hz of real muon triggers the
+        // panel-pair logic misses. Net effect is a uniform ~25-30% reduction
+        // across the whole prompt spectrum (tested on 4237-4240) -- it does
+        // not preferentially remove the 2.2/8 MeV duplicate-capture peaks,
+        // consistent with those being untaggable rock muons, but it is the
+        // physically correct veto decision so it belongs here regardless.
+        bool isVeto = (eventType == 2 || eventType == 3);
         if (isVeto) { nVeto++; carry.muonTime = globalTime; }
         vetoMask = vetoPanelMask(Sbit);
 
