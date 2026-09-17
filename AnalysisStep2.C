@@ -18,7 +18,10 @@ static bool step2PartDone(const TString& fname) {
     if (gSystem->AccessPathName(fname)) return false;
     TFile* f = TFile::Open(fname, "READ");
     if (!f || f->IsZombie()) { if (f) f->Close(); return false; }
-    bool ok = (f->Get("T_Event") != nullptr);
+    TTree* t = (TTree*)f->Get("T_Event");
+    bool ok = (t != nullptr)
+        && (f->Get("T_Saturated") != nullptr)
+        && (t->GetBranch("qtA0") != nullptr);
     f->Close();
     return ok;
 }
@@ -35,13 +38,6 @@ static bool processStep2Part(const TString& inPart, const TString& outPart, Step
     tIn->SetBranchAddress("ch0", &ch0);
     tIn->SetBranchAddress("ch1", &ch1);
 
-    // Step1 already computes the pulse-shape variables (tail charge integrated
-    // from 40 ns and 80 ns past the CFD half-rise, plus the peak-minus-threshold
-    // offset) but Step2 was not forwarding them, so nothing downstream could do
-    // PSD -- the one handle that separates proton recoils (fast neutrons) from
-    // the electron-like pulses of positrons and capture gammas. Carried through
-    // here so the analysis can use qtail/q as a discriminant. Older Step1 parts
-    // predate these branches; then they stay at the -999 sentinel.
     Double_t i_qtA0 = -999, i_qtB0 = -999, i_qtA1 = -999, i_qtB1 = -999;
     Double_t i_pk0 = -999, i_pk1 = -999;
     const bool hasPSD = (tIn->GetBranch("qtA0") != nullptr);
@@ -63,10 +59,6 @@ static bool processStep2Part(const TString& inPart, const TString& outPart, Step
     tClean->Branch("q0",     &s_q0);
     tClean->Branch("q1",     &s_q1);
     tClean->Branch("dt_mu",  &s_dtmu);   // us since previous muon trigger; -1 if none this subrun
-    // PSD: tail charge [NPE] from PSD_TAIL_A (40 ns) and PSD_TAIL_B (80 ns)
-    // past the CFD half-rise, per channel, and the peak-threshold offset.
-    // The discriminant is the tail fraction qtA/q for the channel of interest;
-    // -999 means Step1 found no pulse in that channel (or predates the branches).
     Float_t s_qtA0 = -999, s_qtB0 = -999, s_qtA1 = -999, s_qtB1 = -999;
     Float_t s_pk0 = -999, s_pk1 = -999;
     tClean->Branch("qtA0",   &s_qtA0);
@@ -76,18 +68,6 @@ static bool processStep2Part(const TString& inPart, const TString& outPart, Step
     tClean->Branch("pkOff0", &s_pk0);
     tClean->Branch("pkOff1", &s_pk1);
     TTree* tMuon = tIn->CloneTree(0); tMuon->SetName("T_Muon"); tMuon->SetTitle("Muon Veto (SADC) Events");
-    // Saturated events used to be counted and then dropped on the floor -- the
-    // only class Step2 stored nowhere, which broke the pipeline's rule of
-    // tagging rather than deleting (the muon veto itself is a dt_mu column
-    // applied at read time, precisely so the window can be changed later).
-    // Their charge is unusable, since a saturated FADC clips at the 12-bit
-    // ceiling and the recorded value is only a lower bound, but that is a
-    // reason to exclude them from the energy spectra, not a reason to make
-    // them unexaminable. On run 4241 they are 0.251% of all events; half are
-    // muon-tagged, and the non-muon remainder is 1.30 Hz, of which only
-    // 0.019 Hz has a clipped charge inside the 6-10 MeV delayed window
-    // (0.011% of clean singles) -- so keeping them costs almost nothing and
-    // makes the efficiency bookkeeping auditable.
     TTree* tSat = tIn->CloneTree(0); tSat->SetName("T_Saturated");
     tSat->SetTitle("FADC-saturated events (charge clipped, excluded from analysis)");
 
@@ -112,10 +92,6 @@ static bool processStep2Part(const TString& inPart, const TString& outPart, Step
     Long64_t c_in = n, c_clean = 0, c_muon = 0, c_nearMu = partNearMu, c_sat = 0;
     c_clean  = tClean->GetEntries();
     c_muon   = tMuon->GetEntries();
-    // Read the saturated count off its own tree now that one exists, instead of
-    // inferring it by subtraction -- the subtraction silently absorbed any
-    // other loss into "saturated", so a future extra cut would have been
-    // miscounted rather than noticed.
     c_sat    = tSat->GetEntries();
     tCnt->Branch("n_in",       &c_in);
     tCnt->Branch("n_clean",    &c_clean);

@@ -21,8 +21,6 @@
 //           they are counted in _veto_extra and rejected by multiplicity.
 //   true  : "train" (Pairing_v1_202502). S1 and S2 must be ADJACENT in the
 //           singles stream: only ev[i2-1] is ever tried as the prompt.
-// Both give the same T_IBD to within ~1% (measured 3090 vs 3110 on 4237-4240),
-// because _veto_extra > 0 already rejects exactly the pairs train never forms.
 static bool PAIR_TRAIN = false;
 
 static void PairAndSelect(const std::vector<S1S2_Candidate>& ev,
@@ -54,8 +52,6 @@ static void PairAndSelect(const std::vector<S1S2_Candidate>& ev,
     Long64_t nCoinc = 0, nAcci = 0, nCoincMult = 0, nAcciMult = 0;
     size_t nEv = ev.size();
 
-    // ev[] is assumed all >= LOWER_LIMIT (Step2 loads at thr = min(S1_MIN,
-    // S2_MIN) = LOWER_LIMIT); if that ever changes, _veto_extra would over-count.
     {
         double thrUsed = std::min(S1_MIN_NPE, S2_MIN_NPE);
         if (thrUsed < LOWER_LIMIT)
@@ -64,9 +60,6 @@ static void PairAndSelect(const std::vector<S1S2_Candidate>& ev,
                       << " MeV): _veto_extra will over-count." << std::endl;
     }
 
-    // Sentinel for "no neighbour on this side" (run's first/last event). Energy
-    // 0 is below LOWER_LIMIT, so the isolation tests correctly treat it as
-    // "nothing there" instead of rejecting the pair outright.
     const S1S2_Candidate kNoPrev{-1, -1, -1e30, 0.0};
     const S1S2_Candidate kNoNext{-1, -1,  1e30, 0.0};
 
@@ -87,7 +80,6 @@ static void PairAndSelect(const std::vector<S1S2_Candidate>& ev,
         q._veto_extra   = vetoExtra;
     };
 
-    // Occupancy of the fixed window [S1, S1+DT_MAX_US), used by _veto_extra.
     auto windowEnd = [&](Long64_t i1) {
         Long64_t w = i1;
         double tLimit = ev[i1]._t_us + DT_MAX_US;
@@ -117,9 +109,7 @@ static void PairAndSelect(const std::vector<S1S2_Candidate>& ev,
     // The S2 window sits entirely inside the S1 window, so a neutron capture
     // also passes the prompt cut -- pairing prompt-first (or keeping every
     // (S1,S2) combination) lets one capture be reused as the delayed of
-    // several different prompts, inflating the candidate spectrum. Nearest-
-    // preceding gives each delayed exactly one prompt; anything else in the
-    // window is handled by multiplicity (_veto_extra), not by re-pairing.
+    // several different prompts, inflating the candidate spectrum.
     {
         Long64_t nEv2 = (Long64_t)ev.size();
         for (Long64_t i2 = 0; i2 < nEv2; ++i2) {
@@ -148,12 +138,7 @@ static void PairAndSelect(const std::vector<S1S2_Candidate>& ev,
     // Accidental: same delayed-first / nearest-preceding rule, shifted to
     // [DT_ACCI_US, DT_ACCI_US+DT_MAX_US). Must match the on-time rule exactly,
     // since the subtraction only rescales by window width.
-    //
-    // Train adjacency is deliberately NOT applied here: requiring S1,S2
-    // adjacent at dt ~ 1 ms is Poisson-suppressed relative to dt ~ 100 us
-    // (measured on 4237: acci 254 -> 219, -14%), which would bias the
-    // accidental estimate low.
-    double accLo = DT_ACCI_US, accHi = DT_ACCI_US + DT_MAX_US;
+        double accLo = DT_ACCI_US, accHi = DT_ACCI_US + DT_MAX_US;
     {
         Long64_t nEvA = (Long64_t)ev.size();
         for (Long64_t j = 0; j < nEvA; ++j) {

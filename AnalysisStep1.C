@@ -103,20 +103,6 @@ static void processChannel(int ch, int timeWindow,
     evt._ped_slope = ped.slope;
     evt._ped_range = ped.range;
 
-    // Pulse search. The integration window is anchored on the first sample
-    // above threshold, as before, with ONE added acceptance test: that window
-    // [t-10, t+240) must contain the waveform's global maximum. On an ordinary
-    // pulse the first crossing is the main pulse's rising edge and its window
-    // holds the maximum, so the result is unchanged (99.7% of channel-pulses
-    // agree to <1% with the old code on run 4241; the remaining 0.3% are the
-    // cases below). Without the test, ch1's readout window frequently opens on
-    // noise/ringing of threshold size (80-200 ADC in samples 0-90) while its
-    // real pulse sits 300-550 ns later: the search locked on the noise,
-    // integrated 250 samples that missed the pulse, and stored a NEGATIVE
-    // charge (-0.5..-79 NPE), which Step2 then added into q0+q1 -- the energy
-    // came out ~180 NPE (~0.3 MeV) low for ~0.6% of singles, all of them
-    // extreme-asymmetry events (ch1/ch0 ~ 0.03). A rejected excursion is
-    // skipped to its end and the scan continues to the real pulse.
     const std::vector<unsigned short>& wf = *FFwaveform[ch];
     const int N = std::min((int)wf.size(), timeWindow);
     int iMax = 0;
@@ -140,8 +126,6 @@ static void processChannel(int ch, int timeWindow,
 
     auto [maxValSig, maxT] = GetMax(FFwaveform[ch], sIdx, eIdx, ped.mean);
     double integral  = GetQsum(FFwaveform[ch], sIdx, eIdx, ped.mean);
-    // A non-positive integral is not a charge; leave the channel at its
-    // "no signal" sentinel rather than handing a negative number downstream.
     if (integral <= 0) return;
     double charge_pC = DT_NS * ((DYNAMIC_RANGE / RESOLUTION) * integral) / IMPEDANCE;
     double npe       = charge_pC / CHARGE_TO_NPE;
@@ -466,16 +450,6 @@ void AnalysisStep1(int run, int startSubrun = 0, int endSubrun = 60000,
     TSystemDirectory sysDir("prddir", dirPath);
     TList *fileList = sysDir.GetListOfFiles();
 
-    // The subrun ID must come from the NUMBER IN THE FILENAME, never from the
-    // file's position in this list. Position is not stable: run 4237 was
-    // processed while PRD conversion was still running, so files that did not
-    // exist yet appeared afterwards and every index past each insertion
-    // shifted (this server holds the originals). The parts
-    // written then are mislabelled -- step1_Run004237_sub08000 actually holds
-    // PRD_004237.08001, and sub12000 holds PRD_004237.12002 -- so anything that
-    // later joins a part back to "its" PRD by subrun number silently pairs up
-    // the wrong events. Keying on the filename number makes the mapping
-    // reproducible no matter what arrives afterwards.
     std::map<int, TString> prdByID;
     if (fileList) {
         TSystemFile *sf;
