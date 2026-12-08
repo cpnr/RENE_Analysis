@@ -1,8 +1,8 @@
 // Usage:   root -l -b -q 'DrawBothChannels.C(4221)'
 
-#include "DrawIBD.C"
+#include "IBD/DrawIBD.C"
 
-void DrawBothChannels(int run, double veto_cut_us = 150.0) {
+void DrawBothChannels(int run, double veto_cut_us = MUON_VETO_US) {
 	const char* tags[2] = { "_nGd", "_nH" };
 	for (const char* t : tags) {
 		printf("\n#####################################################\n");
@@ -13,7 +13,7 @@ void DrawBothChannels(int run, double veto_cut_us = 150.0) {
 	printf("\n[DONE] Drew both channels -> IBD_Run%06d_nGd.pdf , _nH.pdf\n", run);
 }
 
-void DrawBothChannels(TString runTag, double veto_cut_us = 150.0) {
+void DrawBothChannels(TString runTag, double veto_cut_us = MUON_VETO_US) {
 	const char* tags[2] = { "_nGd", "_nH" };
 	for (const char* t : tags) {
 		printf("\n#####################################################\n");

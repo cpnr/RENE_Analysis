@@ -1,0 +1,7 @@
+# Calibration points used by Source/EnergyConversion2.C (centre-run total charge).
+# Energies (MeV): 65Zn 1.115539, n-H capture gamma 2.223248, 60Co 1.173228 + 1.332492 (ENSDF / NuDat 3). n-Gd 8.000 is an effective peak, not a line.
+# Name            Energy(MeV)  NPE      ErrSpat  ErrMeas  Resolution(%)  ErrResolution(%)
+^{65}Zn           1.1155       622.80   4.80     1.11     6.620          0.135
+n-H               2.2232       1341.53  14.76    0.83     9.669          0.604
+^{60}Co           2.5057       1459.09  12.18    0.26     5.219          0.156
+^{252}Cf(n-Gd)    8.000        4563.70  22.91    2.04     4.306          0.375

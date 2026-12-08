@@ -14,20 +14,25 @@
 #include <TTree.h>
 #include <TFile.h>
 
-#include "./essential/helper_functions.cc"
-#include "./essential/Format.cc"
-#include "./essential/AnalysisCondition.h"
-#include "./essential/StepProfiler.h"
+#include "./Essential/HelperFunctions.cc"
+#include "./Essential/Format.cc"
+#include "./Essential/AnalysisCondition.h"
+#include "./Essential/StepProfiler.h"
 
 // Constants
 static const double CHARGE_TO_NPE = 1.6 * 0.7;   // pC per NPE  (gain = 0.7)
 
 // ============================================================================
-static bool isMuonVeto(const int* Sbit) {
-	for (int panel = 0; panel < 15; panel++) {
-		if (Sbit[2 * panel] && Sbit[2 * panel + 1]) return true;
-	}
-	return false;
+static bool isSadcMuon(const int* Sbit, const unsigned int* Sadc, int& np, float& amax) {
+    np = 0; amax = 0;
+    for (int panel = 0; panel < 15; panel++) {
+        if (Sbit[2 * panel] > 0 && Sbit[2 * panel + 1] > 0) {
+            np++;
+            float a = (float)Sadc[2 * panel] + (float)Sadc[2 * panel + 1];
+            if (a > amax) amax = a;
+        }
+    }
+    return np >= 2 || amax > SADC_MU_ADC;
 }
 
 static int vetoPanelMask(const int* Sbit) {
@@ -80,8 +85,8 @@ static void processChannel(int ch, int timeWindow,
         Long64_t entryIdx, int subrunID,
         double dt_us, bool vetoFlag,
         double globalTime,
-        double &qtailA, double &qtailB, double &peakOff) {
-    qtailA = -999; qtailB = -999; peakOff = -999;
+        double &qtailA, double &qtailB, double &peakOff, double &qtailS, double &qtotS) {
+    qtailA = -999; qtailB = -999; peakOff = -999; qtailS = -999; qtotS = -999;
     evt._event_num = (int)entryIdx;
     evt._subrun_id = subrunID;
     evt._dt        = dt_us;
@@ -158,6 +163,12 @@ static void processChannel(int ch, int timeWindow,
     qtailA = tailNPE(PSD_TAIL_A);
     qtailB = tailNPE(PSD_TAIL_B);
     peakOff = cfdIdx - (double)thrTime;
+    auto winNPE = [&](int from, int to) {   // charge in [cfd+from, cfd+to) samples, NPE
+        int a = std::max(sIdx, (int)std::lround(cfdIdx) + from), b = std::min(eIdx, (int)std::lround(cfdIdx) + to);
+        return b > a ? (DT_NS * ((DYNAMIC_RANGE / RESOLUTION) * GetQsum(FFwaveform[ch], a, b, ped.mean)) / IMPEDANCE) / CHARGE_TO_NPE : 0.0;
+    };
+    qtailS = winNPE(PSD_TAIL_A, PSD_SHORT_END);        // +40..+120 ns
+    qtotS  = winNPE(-PSD_SHORT_PRE, PSD_SHORT_END);    // -12..+120 ns
 
     if (GetSaturation(FFwaveform[ch])) evt._saturate = true;
 }
@@ -181,7 +192,7 @@ static bool loadDoneAndCarry(const TString& fname, TimeCarry& carry) {
 
     TTree* tEvt   = (TTree*)f->Get("T_Event");
     TTree* tState = (TTree*)f->Get("T_State");
-    if (!tEvt || !tState || tState->GetEntries() < 1) { f->Close(); return false; }
+    if (!tEvt || !tState || tState->GetEntries() < 1 || !tEvt->GetBranch("mu_type")) { f->Close(); return false; }
 
     Double_t timeOffset, prevTrig, muonTime;
     Int_t    started;
@@ -208,6 +219,8 @@ static void processOneSubrun(const TString& prdPath, int subrunID,
     chain->SetBranchStatus("*", 0);
     chain->SetBranchStatus("F_Triggered",  1);
     chain->SetBranchStatus("S_Triggered",  1);
+    chain->SetBranchStatus("S_ADC",        1);
+    chain->SetBranchStatus("EventType",    1);
     chain->SetBranchStatus("F_Waveform_*", 1);
     chain->SetBranchStatus("TCBTRGTime",   1);
     chain->SetBranchStatus("F_THR",        1);
@@ -237,14 +250,23 @@ static void processOneSubrun(const TString& prdPath, int subrunID,
     outTree->Branch("qtB0", &qtB0);
     outTree->Branch("qtA1", &qtA1);
     outTree->Branch("qtB1", &qtB1);
-    outTree->Branch("pkOff0", &pkOff0);   // peak index - threshold index (samples)
+    outTree->Branch("pkOff0", &pkOff0);   // CFD index - threshold index (samples)
     outTree->Branch("pkOff1", &pkOff1);
+    Double_t qtS0 = -999, qsS0 = -999, qtS1 = -999, qsS1 = -999;   // short-window PSD: tail +40..+120 ns, total -12..+120 ns
+    outTree->Branch("qtS0", &qtS0);
+    outTree->Branch("qsS0", &qsS0);
+    outTree->Branch("qtS1", &qtS1);
+    outTree->Branch("qsS1", &qsS1);
 
     Int_t vetoMask = 0;
     outTree->Branch("veto_panel_mask", &vetoMask);   // 15-bit, bit=panel index
+    Int_t muType = 0, sadcNp = 0; Float_t sadcAmax = 0;
+    outTree->Branch("mu_type",   &muType);    // 0 none, 1 SADC muon, 2 saturated FADC
+    outTree->Branch("sadc_np",   &sadcNp);
+    outTree->Branch("sadc_amax", &sadcAmax);
 
     double startTime = 0, endTime = 0;
-    long   nEvt = 0, nVeto = 0, nTarget = 0, nBoth = 0;
+    long   nEvt = 0, nVeto = 0, nTarget = 0, nBoth = 0, nMu = 0;
     bool   firstTimeSet = false;
 
     for (Long64_t iEntry = 0; iEntry < nEntries; iEntry++) {
@@ -262,31 +284,24 @@ static void processOneSubrun(const TString& prdPath, int subrunID,
         endTime = globalTime;
         nEvt++;
 
-        // -- muon veto --
-        // isMuonVeto(Sbit) requires both PMTs of one SADC panel to fire; the
-        // TCB firmware's own veto decision (EventType 2=SADC, 3=FADC+SADC) is
-        // looser and is a strict superset of it (measured on 4237-4240:
-        // EventType-only veto == EventType-union-analysis veto exactly, i.e.
-        // analysis-only ever adds nothing HW didn't already catch). Using
-        // EventType directly picks up the ~30 Hz of real muon triggers the
-        // panel-pair logic misses. Net effect is a uniform ~25-30% reduction
-        // across the whole prompt spectrum (tested on 4237-4240) -- it does
-        // not preferentially remove the 2.2/8 MeV duplicate-capture peaks,
-        // consistent with those being untaggable rock muons, but it is the
-        // physically correct veto decision so it belongs here regardless.
         bool isVeto = (eventType == 2 || eventType == 3);
-        if (isVeto) { nVeto++; carry.muonTime = globalTime; }
+        if (isVeto) nVeto++;
         vetoMask = vetoPanelMask(Sbit);
+        bool sadcMu = isVeto && isSadcMuon(Sbit, Sadc, sadcNp, sadcAmax);
+        if (!isVeto) { sadcNp = 0; sadcAmax = 0; }
 
         // -- DAQ status: Target(FADC)/VETO(SADC)/Both trigger rate, verified
         bool isTarget = (Fbit[0] != 0 || Fbit[1] != 0);
         if (isTarget) nTarget++;
         if (isTarget && isVeto) nBoth++;
 
-        double dt_us = (carry.muonTime > 0) ? (globalTime - carry.muonTime) / 1000.0 : -1.0;
+        processChannel(0, timeWindow, ch0, iEntry, subrunID, -1.0, sadcMu, globalTime, qtA0, qtB0, pkOff0, qtS0, qsS0);
+        processChannel(1, timeWindow, ch1, iEntry, subrunID, -1.0, sadcMu, globalTime, qtA1, qtB1, pkOff1, qtS1, qsS1);
 
-        processChannel(0, timeWindow, ch0, iEntry, subrunID, dt_us, isVeto, globalTime, qtA0, qtB0, pkOff0);
-        processChannel(1, timeWindow, ch1, iEntry, subrunID, dt_us, isVeto, globalTime, qtA1, qtB1, pkOff1);
+        muType = sadcMu ? 1 : ((ch0._saturate || ch1._saturate) ? 2 : 0);
+        if (muType) { nMu++; carry.muonTime = globalTime; }
+        double dt_us = (carry.muonTime > 0) ? (globalTime - carry.muonTime) / 1000.0 : -1.0;
+        ch0._dt = dt_us; ch1._dt = dt_us;
 
         outTree->Fill();
     }
@@ -299,7 +314,7 @@ static void processOneSubrun(const TString& prdPath, int subrunID,
     Int_t    st_subrunID = subrunID, st_started = carry.started ? 1 : 0;
     Double_t st_timeOffset = carry.timeOffset, st_prevTrig = carry.prevTrigTime, st_muonTime = carry.muonTime;
     Double_t st_start = startTime, st_end = endTime;
-    Long64_t st_nEvt = nEvt, st_nVeto = nVeto, st_nTarget = nTarget, st_nBoth = nBoth;
+    Long64_t st_nEvt = nEvt, st_nVeto = nVeto, st_nTarget = nTarget, st_nBoth = nBoth, st_nMu = nMu;
     tState->Branch("subrun_id",   &st_subrunID);
     tState->Branch("time_offset", &st_timeOffset);
     tState->Branch("prev_trig",   &st_prevTrig);
@@ -311,9 +326,10 @@ static void processOneSubrun(const TString& prdPath, int subrunID,
     tState->Branch("n_veto",      &st_nVeto);
     tState->Branch("n_target",    &st_nTarget);
     tState->Branch("n_both",      &st_nBoth);
+    tState->Branch("n_mu",        &st_nMu);
     Double_t st_epoch = -1;
     {
-        TString fadc = Form("%s%s/FADC_%s.root.%05d", RAW_DIR, run_str, run_str, subrunID);
+        TString fadc = Form("%s/FADC_%s.root.%05d", RawRunDir(run_str).Data(), run_str, subrunID);
         Long64_t sz; Long_t fid, flags, modtime;
         if (gSystem->GetPathInfo(fadc, &fid, &sz, &flags, &modtime) == 0) st_epoch = (double)modtime;
     }
@@ -347,7 +363,7 @@ static void finalizeMerge(const char* run_str, const std::vector<int>& subrunIDs
     TTree   *tLive = new TTree("T_LiveTime", "Live Time per Subrun");
     Int_t    lt_subrunID;
     Double_t lt_startTime, lt_endTime, lt_duration;
-    Long64_t lt_nEvents, lt_nVeto, lt_nTarget, lt_nBoth;
+    Long64_t lt_nEvents, lt_nVeto, lt_nTarget, lt_nBoth, lt_nMu;
     tLive->Branch("subrun_id",    &lt_subrunID);
     tLive->Branch("start_time",   &lt_startTime);
     tLive->Branch("end_time",     &lt_endTime);
@@ -356,6 +372,7 @@ static void finalizeMerge(const char* run_str, const std::vector<int>& subrunIDs
     tLive->Branch("n_veto",       &lt_nVeto);
     tLive->Branch("n_target",     &lt_nTarget);
     tLive->Branch("n_both",       &lt_nBoth);
+    tLive->Branch("n_mu",         &lt_nMu);
     Double_t lt_epoch;
     tLive->Branch("epoch",        &lt_epoch);   // raw FADC mtime, -1 if unavailable
 
@@ -364,6 +381,7 @@ static void finalizeMerge(const char* run_str, const std::vector<int>& subrunIDs
     long   totalVeto     = 0;
     long   totalTarget   = 0;
     long   totalBoth     = 0;
+    long   totalMu       = 0;
     double liveWithTrig  = 0.0;
 
     std::cout << "\n=================================================================" << std::endl;
@@ -377,7 +395,7 @@ static void finalizeMerge(const char* run_str, const std::vector<int>& subrunIDs
         if (!ts) { fp->Close(); continue; }
 
         Int_t    s_sub; Double_t s_start, s_end; Long64_t s_nEvt, s_nVeto;
-        Long64_t s_nTarget = -1, s_nBoth = -1;   // absent in parts written before these counters existed
+        Long64_t s_nTarget = -1, s_nBoth = -1, s_nMu = -1;   // absent in parts written before these counters existed
         ts->SetBranchAddress("subrun_id",  &s_sub);
         ts->SetBranchAddress("start_time", &s_start);
         ts->SetBranchAddress("end_time",   &s_end);
@@ -385,6 +403,7 @@ static void finalizeMerge(const char* run_str, const std::vector<int>& subrunIDs
         ts->SetBranchAddress("n_veto",     &s_nVeto);
         if (ts->GetBranch("n_target")) ts->SetBranchAddress("n_target", &s_nTarget);
         if (ts->GetBranch("n_both"))   ts->SetBranchAddress("n_both",   &s_nBoth);
+        if (ts->GetBranch("n_mu"))     ts->SetBranchAddress("n_mu",     &s_nMu);
         Double_t s_epoch = -1;   // absent in parts written before epoch was stored
         if (ts->GetBranch("epoch")) ts->SetBranchAddress("epoch", &s_epoch);
         ts->GetEntry(0);
@@ -398,6 +417,7 @@ static void finalizeMerge(const char* run_str, const std::vector<int>& subrunIDs
         lt_nVeto     = s_nVeto;
         lt_nTarget   = s_nTarget;
         lt_nBoth     = s_nBoth;
+        lt_nMu       = s_nMu;
         lt_epoch     = s_epoch;
         fOut->cd();
         tLive->Fill();
@@ -407,6 +427,7 @@ static void finalizeMerge(const char* run_str, const std::vector<int>& subrunIDs
         totalVeto     += s_nVeto;
         totalTarget   += s_nTarget;
         totalBoth     += s_nBoth;
+        totalMu       += s_nMu;
         if (s_nTarget > 0 || s_nBoth > 0) liveWithTrig += live;
 
         printf("  %7d  %8lld  %18.3f %18.3f  %12.3f\n", s_sub, s_nEvt, s_start, s_end, live);
@@ -436,6 +457,8 @@ static void finalizeMerge(const char* run_str, const std::vector<int>& subrunIDs
     printf("  Target only    : %ld  (%.2f Hz)%s   <- FADC hit AND NOT veto\n",
             targetOnly, targetOnlyRate, trigNote.Data());
     printf("  Both Events    : %ld  (%.2f Hz)%s\n", totalBoth, bothRate, trigNote.Data());
+    printf("  Muons (tagged) : %ld  (%.2f Hz)   <- SADC muon or saturated FADC\n", totalMu,
+            totalLiveTime > 0 ? totalMu / totalLiveTime : 0.0);
     std::cout << "=================================================================" << std::endl;
 
     fOut->cd();
@@ -457,7 +480,7 @@ void AnalysisStep1(int run, int startSubrun = 0, int endSubrun = 60000,
 
     gSystem->mkdir(SAMPLE_DIR "Step1/parts", kTRUE);
 
-    TString dirPath = Form(RAW_DIR "%s/PRD", run_str);
+    TString dirPath = RawRunDir(run_str) + "/PRD";
     TSystemDirectory sysDir("prddir", dirPath);
     TList *fileList = sysDir.GetListOfFiles();
 
@@ -522,7 +545,7 @@ void AnalysisStep1(int run, int startSubrun = 0, int endSubrun = 60000,
             continue;
         }
 
-        std::cout << "[RUN ] subrun " << sid << " ..." << std::endl;
+        std::cout << "[RUN] subrun " << sid << " ..." << std::endl;
         processOneSubrun(dirPath + "/" + prdByID[sid], sid, run_str, carry);
     }
 

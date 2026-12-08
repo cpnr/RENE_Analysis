@@ -11,9 +11,10 @@
 #include "TTree.h"
 #include "TString.h"
 #include "TSystem.h"
-#include "./essential/AnalysisCondition.h"
-#include "./essential/StepProfiler.h"
-#include "./essential/Step2Reader.h"
+#include "TParameter.h"
+#include "./Essential/AnalysisCondition.h"
+#include "./Essential/StepProfiler.h"
+#include "./Essential/Step2Reader.h"
 
 // Pairing mode.
 //   false : delayed-first / nearest-preceding prompt inside the coincidence
@@ -24,9 +25,9 @@
 static bool PAIR_TRAIN = false;
 
 static void PairAndSelect(const std::vector<S1S2_Candidate>& ev,
-        const char* run_str, TString tag, double veto_cut_us) {
+        const char* run_str, TString tag, double veto_cut_us, double liveSec, double deadSec) {
     TString dir = SAMPLE_DIR;
-    TString vtag = (veto_cut_us == 150.0) ? "" : Form("_veto%.0f", veto_cut_us);
+    TString vtag = VetoTag(veto_cut_us);
     if (PAIR_TRAIN) vtag += "_train";
     TString f3name = Form("%sStep3/step3_Run%s%s%s.root", dir.Data(), run_str, tag.Data(), vtag.Data());
     TString f4name = Form("%sStep3/step4_Run%s%s%s.root", dir.Data(), run_str, tag.Data(), vtag.Data());
@@ -165,13 +166,15 @@ static void PairAndSelect(const std::vector<S1S2_Candidate>& ev,
 
     f3->cd(); t3Clean->Write(); t3Acci->Write();
     f4->cd(); t4Clean->Write(); t4Acci->Write();
+    TParameter<double>("live_sec", liveSec).Write();
+    TParameter<double>("veto_dead_sec", deadSec).Write();
     f3->Close(); f4->Close();
 
     printf("\n  [%s] Step3 pairs : clean=%lld  acci=%lld\n", tag.Data(), nCoinc, nAcci);
     printf("  [%s] Step4 final : clean=%lld  acci=%lld\n",   tag.Data(), nCoincMult, nAcciMult);
 }
 
-void RunBothChannels(int run, double veto_cut_us = 150.0, bool trainPairing = false) {
+void RunBothChannels(int run, double veto_cut_us = MUON_VETO_US, bool trainPairing = false) {
     PAIR_TRAIN = trainPairing;
     if (PAIR_TRAIN) printf("[MODE] TRAIN pairing (S1,S2 adjacent) -> files tagged _train\n");
     StepProfiler prof; prof.Start();
@@ -183,6 +186,16 @@ void RunBothChannels(int run, double veto_cut_us = 150.0, bool trainPairing = fa
     if (!tIn || tIn->GetEntries() == 0) { std::cout << "[ERROR] Step2 events missing for Run " << run_str << std::endl; return; }
     TString inFileName = Form("%sStep2/step2_Run%s_veto%.0f", dir.Data(), run_str, veto_cut_us);
 
+    double liveSec = 0;
+    double deadSec = MuonVetoDeadSec(run_str, veto_cut_us, &liveSec);
+    if (deadSec < 0) {
+        std::cerr << "[ERROR] Step2 of Run " << run_str << " has no T_MuonTime: it was made with the old "
+            "any-SADC muon definition. Rerun AnalysisStep1 and AnalysisStep2 first." << std::endl;
+        return;
+    }
+    printf("[INFO] Muon veto %.0f us : live %.0f s, dead %.0f s, live fraction %.4f\n",
+            veto_cut_us, liveSec, deadSec, liveSec > 0 ? 1.0 - deadSec / liveSec : 0.0);
+
     SetChannel(CH_NH);  double thrNH = std::min(S1_MIN_NPE, S2_MIN_NPE);
     SetChannel(CH_NGD); double thrGd = std::min(S1_MIN_NPE, S2_MIN_NPE);
     double thr = std::min(thrNH, thrGd);
@@ -191,6 +204,23 @@ void RunBothChannels(int run, double veto_cut_us = 150.0, bool trainPairing = fa
     delete tIn;
     std::sort(all_events.begin(), all_events.end());
     std::cout << "\n[INFO] Loaded " << all_events.size() << " singles (read once)." << std::endl;
+
+    // DAQ re-trigger after the readout window of a large pulse: fixed delay
+    // (~1.95, ~2.85 us), charge ~25% of the parent. Not a physics event.
+    {
+        std::vector<S1S2_Candidate> kept; kept.reserve(all_events.size());
+        Long64_t nEcho = 0;
+        for (const auto& e : all_events) {
+            if (!kept.empty()) {
+                double d = e._t_us - kept.back()._t_us;
+                if (d >= ECHO_DT_MIN_US && d <= ECHO_DT_MAX_US && e._pe_sum < ECHO_FRAC * kept.back()._pe_sum) { nEcho++; continue; }
+            }
+            kept.push_back(e);
+        }
+        all_events.swap(kept);
+        printf("[INFO] Removed %lld re-trigger echoes (%.1f-%.1f us after a parent, < %.0f%% of its charge)\n",
+               nEcho, ECHO_DT_MIN_US, ECHO_DT_MAX_US, 100 * ECHO_FRAC);
+    }
 
     Channel chans[2] = { CH_NGD, CH_NH };
     for (Channel ch : chans) {
@@ -202,7 +232,7 @@ void RunBothChannels(int run, double veto_cut_us = 150.0, bool trainPairing = fa
                 S2_E_MIN_MEV, S2_E_MAX_MEV, DT_MIN_US, DT_MAX_US, DT_ACCI_US,
                 ISO_PRE_US, ISO_POST_US);
         printf("=====================================================\n");
-        PairAndSelect(all_events, run_str, tag, veto_cut_us);
+        PairAndSelect(all_events, run_str, tag, veto_cut_us, liveSec, deadSec);
     }
 
     prof.Stop("RunBothChannels", inFileName.Data(), "Step3/4 _nGd + _nH");
