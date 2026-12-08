@@ -1,7 +1,10 @@
 # RENE Analysis
 
 RENE 검출기(20인치 PMT 2개 + VETO 패널) 데이터 분석 코드입니다.
-Source 보정과 IBD 분석이 같은 Step1/Step2를 공유합니다.
+20인치 PMT와 VETO 패널은 서로 다른 Digitizer를 사용중입니다.
+VETO Detector를 사용하지 않는경우 소스코드에서 별도로 주석처리하시거나, 커맨드 라인을 지우시면 됩니다. (PR 요청 X)
+
+Source 분석과 IBD 분석은 같은 Step1/Step2를 공유합니다.
 - 실행이 되지 않는 경우, 경로와 ROOT 버전을 먼저 확인해 주시기 바랍니다.
 
 아래에서 `<...>` 로 적힌 부분은 본인 값으로 바꿔 넣습니다. (예: `<run>` → `4221`)
