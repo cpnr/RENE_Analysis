@@ -21,7 +21,7 @@ root -l -b -q 'AnalysisStep2.C(<run>)'     # Saturation, Flasher, Muon 이벤트
 ```
 
 `./ExecuteStep.sh <start run> <end run>` 은 `RunList.dat`에 있는 run을 Step1 → Step2 → 페어링까지 실행합니다.
-(`RunList.dat`은 첫 열이 run 번호인 목록입니다. 본인 run에 맞게 수정해서 쓰시면 됩니다.)
+(`RunList.dat`은 run 번호 목록 입니다. 사용자에 맞게 수정해서 쓰시면 됩니다.)
 
 ## 3. Source 분석
 
@@ -111,7 +111,7 @@ root -l -b -q 'Source/SourceBkgSubtraction.C(<source run>, <bkg run>, "<source n
 * 피팅 범위를 바꾸려면 `Source/SourceFitRange.dat`를 고칩니다.
 * 에너지 변환 함수까지 다시 구할 때만 `Source/EnergyConversion2.C`를 추가로 돌립니다(입력은 `Source/CalibrationPoints.dat`).
 
-### 단계별 출력
+### 단계별 실행 및 출력
 
 | 단계 | 나오는 것 | 그림 |
 |---|---|---|
