@@ -63,7 +63,7 @@ root -l -b -q 'IBD/FinalResult.C("<tag>", <live days>)'          # 최종 스펙
 | `PMT/` | PMT Response, Flasher events, Saturation |
 | `Monitor/` | Rate per run, Time series monitoring |
 | `Checks/` | Regression test: `root -l -b -q Checks/Regress.C` (주 파이프라인을 고친 뒤 실행) |
-| `Diagnostics/` | 일회용 점검 매크로 (사용 비추천) |
+| `Diagnostics/` | 일회용 점검 매크로 (사용 X) |
 | `Legacy/` | 예전 버전 코드 보관 (사용 X, `Legacy/README.md`) |
 
 ## 빠른 사용 가이드 (Source)
