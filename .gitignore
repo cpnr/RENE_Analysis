@@ -1,0 +1,20 @@
+# Data and outputs
+Data/
+results/
+*.root
+*.pdf
+*.png
+*.eps
+*.svg
+*.log
+
+# ROOT build products
+*_C.so
+*_C.d
+*_C_ACLiC_dict*
+*.pcm
+AutoDict_*
+
+# Editor / OS
+*~
+.DS_Store
