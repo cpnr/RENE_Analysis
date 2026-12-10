@@ -1,5 +1,7 @@
 # RENE Analysis
 
+Last Modified by Junkyo Oh December 8, 2026
+
 RENE 검출기(20인치 PMT 2개 + VETO 패널) 데이터 분석 코드입니다.
 20인치 PMT와 VETO 패널은 서로 다른 Digitizer를 사용중입니다.
 VETO Detector를 사용하지 않는경우 소스코드에서 별도로 주석처리하시거나, 커맨드 라인을 지우시면 됩니다. (PR 요청 X)
